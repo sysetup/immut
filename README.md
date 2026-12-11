@@ -1,0 +1,140 @@
+# immut.sh
+
+```text
+   ____             __
+  / __/_ _____ ___ / /___ _____ _/|
+ _\ \/ // (_-</ -_) __/ // / _ > _<
+/___/\_, /___/\__/\__/\_,_/ .__//
+    /___/                /_/
+> Systems development company.
+```
+
+[SYSETUP.COM](https://sysetup.com) · [Usage](#usage) · [CLI Reference](#cli-reference) · [Security Model](#security-model) · [Verification](#verification) · [License](#license)
+
+`immut.sh` is a single-file Bash utility for Linux system administrators and DevOps operators that sets, clears, or inspects the immutable inode attribute (`+i` / `-i`) across one trusted local file or directory tree. **Status:** `active`.
+
+It modifies strictly the immutable flag while leaving owners, groups, permission modes, ACLs, modification times, and unrelated inode attributes untouched. There are no configuration files, persistent state, ACL-tool dependencies, automatic privilege elevation, or fallbacks when the filesystem does not support immutable attributes.
+
+## Key Capabilities
+
+- **Metadata-preserving immutability:** Applies `chattr +i` or `chattr -i` without altering ownership, modes, ACLs, existing read/execute access, or unrelated flags such as append-only (`a`).
+- **Fail-closed target validation:** Canonicalizes the target path, rejects symlinked paths and special files, and blocks hard-linked regular files and `/` before mutating anything.
+- **Verified depth-first traversal:** Pre-checks attribute readability across the entire tree, mutates children before parent directories (`find -P -depth`), and confirms the resulting state with `lsattr` on every object.
+- **Unprivileged read-only inspection:** Runs `status` without root privileges and buffers output until the entire tree is inspected, preventing misleading partial verdicts.
+- **Safe path handling:** Streams paths using NUL delimiters and sentinel-safe canonicalization so hidden files, spaces, trailing newlines, and option-like names (via `--`) are handled cleanly.
+
+## Prerequisites
+
+- **Operating system:** GNU/Linux (tested on Debian stable).
+- **Shell and utilities:** GNU Bash 4+, GNU coreutils (`realpath`), GNU findutils (`find`), and e2fsprogs (`chattr`, `lsattr`).
+- **Filesystem:** A local filesystem with immutable inode attribute support (for example, `ext4`, `xfs`, or `btrfs`).
+- **Privileges:** Effective UID `0` (via `sudo` or a root shell) for `lock` and `unlock`; ordinary read/search permissions suffice for `status`.
+
+## Usage
+
+Invoke the script directly or with `bash`:
+
+```bash
+# Inspect immutability state (no root required)
+bash ./immut.sh status /path/to/target
+
+# Apply immutable protection recursively (root required)
+sudo bash ./immut.sh lock /path/to/target
+
+# Remove immutable protection recursively (root required)
+sudo bash ./immut.sh unlock /path/to/target
+
+# Handle paths starting with a hyphen
+bash ./immut.sh status -- -example-dir
+
+# Show CLI help or zero-argument banner (no root or action tools required)
+bash ./immut.sh --help
+bash ./immut.sh
+```
+
+Expected output format for `status` (varies by target state and object count):
+
+```text
+lock (locked=12 unlocked=0)
+unlock (locked=0 unlocked=12)
+partial (locked=5 unlocked=7)
+```
+
+Only the selected `PATH` and its descendants are affected. Ancestors and siblings remain untouched. Changing inode attributes may update inode change time (`ctime`) while preserving content and modification time (`mtime`).
+
+## CLI Reference
+
+### Commands
+
+| Command | Root required | Immutable flag (`i`) | Owners, modes, ACLs, other flags | Scope |
+| --- | --- | --- | --- | --- |
+| `lock` | Yes | Set (`+i`) | Preserved | `PATH` and descendants (rejects `/` and hard links) |
+| `unlock` | Yes | Clear (`-i`) | Preserved (including `a`) | `PATH` and descendants (rejects `/` and hard links) |
+| `status` | No | Read-only | Unchanged | `PATH` and descendants; buffered verdict |
+
+### Options and Help Routes
+
+- `-h`, `--help`, and `<command> --help` print usage to stdout and exit `0` without checking root privileges or external commands.
+- Running `immut.sh` with zero arguments prints the brand banner, purpose, synopsis, and help hint to stdout and exits `0`.
+- `--` terminates option parsing so any following argument is treated strictly as `PATH`.
+
+### Exit Status
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success, zero-argument banner, or help output |
+| `1` | Missing root privileges for `lock`/`unlock`, or failure while changing/verifying attributes |
+| `2` | Invalid CLI usage or missing required command (`find`, `lsattr`, `realpath`, or `chattr`) |
+| `3` | Invalid or missing target, symlink/special/hard-linked object rejection, or inspection failure |
+
+## Security Model
+
+### Enforced Guarantees
+
+- **Strict mutation gate:** Only effective UID `0` can invoke `chattr`; `immut.sh` never elevates privileges or reads `SUDO_*` identity variables.
+- **Canonical path boundary:** `realpath -e` and `realpath -es` must match identically, rejecting symlink targets and symlinked path prefixes.
+- **Object allowlist:** Only regular files and directories are accepted; symlinks, FIFOs, sockets, and device nodes are rejected. Mutations also reject regular files with link count greater than `1` (preventing side effects through hard-link aliases) and `/`.
+- **Idempotent repeated calls:** Re-running `lock` never clears protection; re-running `unlock` on an already unlocked tree succeeds cleanly.
+
+### Operating Boundaries and Recovery
+
+> [!IMPORTANT]
+> Run `immut.sh` only from an administrator-trusted session on a trusted, quiescent tree with no open writers, concurrent filesystem changes, or nested mounts.
+
+- **No in-code transaction or rollback:** Separate validation and mutation walks cannot prevent concurrent path replacement by an active writer, and a mid-walk failure may leave partial changes. Inspect the error, resolve the cause, and rerun the intended command.
+- **No mount boundary:** Traversal does not restrict nested mounts inside `PATH`. Keep nested mount points out of the target tree.
+- **Ancestors and privileges:** Ancestor directories remain mutable, so renaming an ancestor can change the target's absolute path. Privileged processes holding `CAP_LINUX_IMMUTABLE` (including `root`) can remove the immutable flag, and existing open writable file descriptors may continue writing until closed as documented in [`chattr(1)`](https://man7.org/linux/man-pages/man1/chattr.1.html).
+- **Pre-existing restrictions:** Unlocking removes only the `i` flag; pre-existing permissions, ACLs, append-only flags (`a`), or read-only mounts remain in effect.
+
+## Verification
+
+Validate syntax and static analysis locally without mutating any target:
+
+```bash
+bash -n immut.sh
+shellcheck immut.sh
+```
+
+## Project Layout and References
+
+| Path | Responsibility |
+| --- | --- |
+| `immut.sh` | Standalone Bash executable implementing `lock`, `unlock`, and `status` |
+| `README.md` | Project overview, usage, CLI contract, and security boundaries |
+| `LICENSE` | Controlling MIT license text |
+| `.gitignore` | Excludes local review artifacts and temporary scratch directories |
+
+### Primary Manuals
+
+- [`chattr(1)` — Change file attributes on a Linux file system](https://man7.org/linux/man-pages/man1/chattr.1.html)
+- [`lsattr(1)` — List file attributes on a Linux second extended file system](https://man7.org/linux/man-pages/man1/lsattr.1.html)
+- [`FS_IOC_SETFLAGS(2const)` — Inode flag ioctl operations](https://man7.org/linux/man-pages/man2/FS_IOC_SETFLAGS.2const.html)
+
+### Support and Security Reporting
+
+- **Maintainer:** Carlos HRG ([SYSETUP.COM](https://sysetup.com)).
+- **Issues and security reports:** No dedicated `SECURITY.md` or private vulnerability reporting address is configured in this repository yet; once published on GitHub, use the repository's issue tracker for defects or configure GitHub private vulnerability reporting for security issues.
+
+## License
+
+Licensed under the MIT License. See [LICENSE](LICENSE) for full terms.

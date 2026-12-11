@@ -1,0 +1,4 @@
+# Local audit artifacts kept outside public publication
+
+# Local temporary scratch directories
+.agent-tmp/
