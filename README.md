@@ -133,7 +133,8 @@ shellcheck immut.sh
 ### Support and Security Reporting
 
 - **Maintainer:** Carlos HRG ([SYSETUP.COM](https://sysetup.com)).
-- **Issues and security reports:** No dedicated `SECURITY.md` or private vulnerability reporting address is configured in this repository yet; once published on GitHub, use the repository's issue tracker for defects or configure GitHub private vulnerability reporting for security issues.
+- **Issues:** Report defects or questions through [GitHub Issues](https://github.com/sysetup/immut/issues).
+- **Security reports:** No `SECURITY.md` or dedicated private security reporting address is currently published in this repository; avoid posting sensitive exploit details in public issues until a private security channel is configured.
 
 ## License
 
