@@ -52,9 +52,14 @@ bash ./immut.sh --help
 bash ./immut.sh
 ```
 
-Expected output format for `status` (varies by target state and object count):
+Expected output format (varies by command, target state, and object count):
 
 ```text
+# lock / unlock
+lock (dirs=2 files=10)
+unlock (dirs=2 files=10)
+
+# status
 lock (locked=12 unlocked=0)
 unlock (locked=0 unlocked=12)
 partial (locked=5 unlocked=7)

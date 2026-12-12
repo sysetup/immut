@@ -54,8 +54,8 @@ immut.sh - Apply, remove, or inspect Linux immutable attributes.' \
 # Inputs: none. Effects: stdout only.
 _immut_help() {
   printf '%s\n\n%s\n' "${IMMUT_SYNOPSIS}" 'Commands:
-  lock    Set immutable attribute (+i) on PATH and descendants (root only).
-  unlock  Clear immutable attribute (-i) on PATH and descendants (root only).
+  lock    Set immutable (+i) on PATH and descendants; report counts (root only).
+  unlock  Clear immutable (-i) on PATH and descendants; report counts (root only).
   status  Report lock, unlock, or partial with object counts (read-only).
 
 Rules:
@@ -101,21 +101,42 @@ _immut_validate() {
     done
 }
 
-# Apply +i or -i depth-first (children before parents) and verify every object.
-# Inputs: $1 canonical path, $2 flag (+i/-i). Status: 0 ok, 1 failure, 2 bad flag.
+# Apply +i or -i depth-first (children before parents), verify, and report counts.
+# Inputs: $1 canonical path, $2 flag (+i/-i). Outputs: <state> (dirs=N files=M).
 _immut_apply() {
-  local target="$1" flag="$2" path attrs
-  [[ "${flag}" == '+i' || "${flag}" == '-i' ]] \
-    || _immut_die 'Invalid attribute operation.' 2
+  local target="$1" flag="$2" state path attrs report='' dirs=0 files=0
+  if [[ "${flag}" == '+i' ]]; then
+    state='lock'
+  elif [[ "${flag}" == '-i' ]]; then
+    state='unlock'
+  else
+    _immut_die 'Invalid attribute operation.' 2
+  fi
 
-  find -P "${target}" -depth -print0 \
-    | while IFS= read -r -d '' path; do
-      chattr "${flag}" "${path}" \
-        || _immut_die 'Cannot change immutable attribute; operation is incomplete.' 1
-      attrs="$(_immut_attrs "${path}" 1)"
-      [[ ("${flag}" == '+i' && "${attrs}" == *i*) || ("${flag}" == '-i' && "${attrs}" != *i*) ]] \
-        || _immut_die 'Immutable attribute does not match the requested state.' 1
-    done
+  report="$(
+    find -P "${target}" -depth -print0 \
+      | (
+        set -e
+        while IFS= read -r -d '' path; do
+          chattr "${flag}" "${path}" >/dev/null \
+            || _immut_die 'Cannot change immutable attribute; operation is incomplete.' 1
+          attrs="$(_immut_attrs "${path}" 1)"
+          [[ ("${flag}" == '+i' && "${attrs}" == *i*) || ("${flag}" == '-i' && -n "${attrs}" && "${attrs}" != *i*) ]] \
+            || _immut_die 'Immutable attribute does not match the requested state.' 1
+          if [[ ! -L "${path}" && -d "${path}" ]]; then
+            dirs=$(( dirs + 1 ))
+          elif [[ ! -L "${path}" && -f "${path}" ]]; then
+            files=$(( files + 1 ))
+          else
+            _immut_die 'Unsupported object during attribute change.' 1
+          fi
+        done
+        (( dirs + files > 0 )) \
+          || _immut_die 'Cannot traverse target tree.' 1
+        printf '%s (dirs=%d files=%d)\n' "${state}" "${dirs}" "${files}"
+      )
+  )"
+  printf '%s\n' "${report}"
 }
 
 # Inspect complete tree read-only and print buffered verdict on stdout.
