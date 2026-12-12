@@ -4,7 +4,7 @@
 # Apply, remove, or inspect Linux immutable attributes on a local file or tree.
 #
 # Usage:
-#   bash ./immut.sh <lock|unlock|status> [--] PATH
+#   immut <lock|unlock|status> [--] PATH
 #
 # Features:
 #   - Set or clear only the immutable attribute (+i/-i) without altering metadata
@@ -19,7 +19,7 @@
 
 set -euo pipefail
 
-readonly IMMUT_SYNOPSIS='Usage: bash ./immut.sh <lock|unlock|status> [--] PATH'
+readonly IMMUT_SYNOPSIS='Usage: immut <lock|unlock|status> [--] PATH'
 readonly IMMUT_ATTR_RE='^[-a-zA-Z]+$'
 
 # Print error to stderr and exit with status (default 1).
@@ -32,7 +32,7 @@ _immut_die() {
 # Print usage error, synopsis, and help hint to stderr; exit 2.
 # Inputs: $1 message. Effects: terminates process with exit 2.
 _immut_usage_error() {
-  printf '%s\n%s\n%s\n' "$1" "${IMMUT_SYNOPSIS}" 'Try: bash ./immut.sh --help' >&2
+  printf '%s\n%s\n%s\n' "$1" "${IMMUT_SYNOPSIS}" 'Try: immut --help' >&2
   exit 2
 }
 
@@ -45,9 +45,9 @@ _immut_banner() {
 /___/\_, /___/\__/\__/\_,_/ .__//
     /___/                /_/
 > Systems development company.
-immut.sh - Apply, remove, or inspect Linux immutable attributes.' \
+immut - Apply, remove, or inspect Linux immutable attributes.' \
     "${IMMUT_SYNOPSIS}" \
-    'Try: bash ./immut.sh --help'
+    'Try: immut --help'
 }
 
 # Print CLI help reference to stdout (builtin only).
