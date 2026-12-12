@@ -101,42 +101,129 @@ _immut_validate() {
     done
 }
 
-# Apply +i or -i depth-first (children before parents), verify, and report counts.
-# Inputs: $1 canonical path, $2 flag (+i/-i). Outputs: <state> (dirs=N files=M).
+# Apply +i or -i depth-first (children before parents), verify, and report state.
+# Inputs: $1 canonical path, $2 flag (+i/-i). Outputs: 3-line summary. Status: 0/1/2.
 _immut_apply() {
-  local target="$1" flag="$2" state path attrs report='' dirs=0 files=0
+  local target="$1" flag="$2" target_state='' other_state='' report='' rc=0
+  local path='' attrs='' obj_type='' extra=''
+  local find_ok=0 chattr_ok=0 attrs_ok=0
+  local locked_dirs=0 locked_files=0 unlocked_dirs=0 unlocked_files=0
+  local total=0 modified=0 failed=0 failed_dirs=0 failed_files=0 failed_other=0
+
   if [[ "${flag}" == '+i' ]]; then
-    state='lock'
+    target_state='locked'
+    other_state='unlocked'
   elif [[ "${flag}" == '-i' ]]; then
-    state='unlock'
+    target_state='unlocked'
+    other_state='locked'
   else
     _immut_die 'Invalid attribute operation.' 2
   fi
 
-  report="$(
-    find -P "${target}" -depth -print0 \
+  if ! report="$(
+    (
+      find -P "${target}" -depth -print0 \
+        && printf '\0'
+    ) \
       | (
-        set -e
         while IFS= read -r -d '' path; do
-          chattr "${flag}" "${path}" >/dev/null \
-            || _immut_die 'Cannot change immutable attribute; operation is incomplete.' 1
-          attrs="$(_immut_attrs "${path}" 1)"
-          [[ ("${flag}" == '+i' && "${attrs}" == *i*) || ("${flag}" == '-i' && -n "${attrs}" && "${attrs}" != *i*) ]] \
-            || _immut_die 'Immutable attribute does not match the requested state.' 1
+          if [[ -z "${path}" ]]; then
+            find_ok=1
+            break
+          fi
+          total=$(( total + 1 ))
+
           if [[ ! -L "${path}" && -d "${path}" ]]; then
-            dirs=$(( dirs + 1 ))
+            obj_type='dir'
           elif [[ ! -L "${path}" && -f "${path}" ]]; then
-            files=$(( files + 1 ))
+            obj_type='file'
           else
-            _immut_die 'Unsupported object during attribute change.' 1
+            failed=$(( failed + 1 ))
+            failed_other=$(( failed_other + 1 ))
+            continue
+          fi
+
+          chattr_ok=1
+          if ! chattr "${flag}" "${path}" >/dev/null; then
+            chattr_ok=0
+          fi
+
+          attrs_ok=0
+          if attrs="$(lsattr -d -- "${path}")"; then
+            attrs="${attrs%% *}"
+            if [[ "${attrs}" =~ ${IMMUT_ATTR_RE} ]]; then
+              attrs_ok=1
+            fi
+          fi
+
+          if (( attrs_ok == 1 )); then
+            if [[ "${attrs}" == *i* ]]; then
+              if [[ "${obj_type}" == 'dir' ]]; then
+                locked_dirs=$(( locked_dirs + 1 ))
+              else
+                locked_files=$(( locked_files + 1 ))
+              fi
+            else
+              if [[ "${obj_type}" == 'dir' ]]; then
+                unlocked_dirs=$(( unlocked_dirs + 1 ))
+              else
+                unlocked_files=$(( unlocked_files + 1 ))
+              fi
+            fi
+          fi
+
+          if (( chattr_ok == 1 && attrs_ok == 1 )) \
+            && [[ ("${flag}" == '+i' && "${attrs}" == *i*) || ("${flag}" == '-i' && "${attrs}" != *i*) ]]; then
+            modified=$(( modified + 1 ))
+          else
+            failed=$(( failed + 1 ))
+            if [[ "${obj_type}" == 'dir' ]]; then
+              failed_dirs=$(( failed_dirs + 1 ))
+            else
+              failed_files=$(( failed_files + 1 ))
+            fi
           fi
         done
-        (( dirs + files > 0 )) \
-          || _immut_die 'Cannot traverse target tree.' 1
-        printf '%s (dirs=%d files=%d)\n' "${state}" "${dirs}" "${files}"
+
+        if (( total == 0 )); then
+          printf '%s\n' 'Cannot traverse target tree.' >&2
+          exit 1
+        fi
+
+        if [[ "${flag}" == '+i' ]]; then
+          printf '%s (dirs=%d files=%d)\n' "${target_state}" "${locked_dirs}" "${locked_files}"
+          printf '%s (dirs=%d files=%d)\n' "${other_state}" "${unlocked_dirs}" "${unlocked_files}"
+        else
+          printf '%s (dirs=%d files=%d)\n' "${target_state}" "${unlocked_dirs}" "${unlocked_files}"
+          printf '%s (dirs=%d files=%d)\n' "${other_state}" "${locked_dirs}" "${locked_files}"
+        fi
+
+        if (( find_ok == 1 && failed == 0 )); then
+          printf 'result: all objects %s successfully (total=%d modified=%d failed=0)\n' \
+            "${target_state}" "${total}" "${modified}"
+          exit 0
+        fi
+
+        if (( failed_other > 0 )); then
+          extra=" failed_other=${failed_other}"
+        fi
+        if (( find_ok == 0 )); then
+          printf 'result: traversal incomplete; not all objects were %s (processed=%d modified=%d failed=%d failed_dirs=%d failed_files=%d%s)\n' \
+            "${target_state}" "${total}" "${modified}" "${failed}" "${failed_dirs}" "${failed_files}" "${extra}"
+        else
+          printf 'result: not all objects were %s (total=%d modified=%d failed=%d failed_dirs=%d failed_files=%d%s)\n' \
+            "${target_state}" "${total}" "${modified}" "${failed}" "${failed_dirs}" "${failed_files}" "${extra}"
+        fi
+        exit 1
       )
-  )"
-  printf '%s\n' "${report}"
+  )"; then
+    rc=1
+  fi
+
+  if [[ -n "${report}" ]]; then
+    printf '%s\n' "${report}"
+  fi
+  return "${rc}"
 }
 
 # Inspect complete tree read-only and print buffered verdict on stdout.

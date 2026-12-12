@@ -118,9 +118,20 @@ immut
 Expected output format (varies by command, target state, and object count):
 
 ```text
-# lock / unlock
-lock (dirs=2 files=10)
-unlock (dirs=2 files=10)
+# lock
+locked (dirs=2 files=10)
+unlocked (dirs=0 files=0)
+result: all objects locked successfully (total=12 modified=12 failed=0)
+
+# unlock
+unlocked (dirs=2 files=10)
+locked (dirs=0 files=0)
+result: all objects unlocked successfully (total=12 modified=12 failed=0)
+
+# partial failure example (exit 1)
+unlocked (dirs=2 files=9)
+locked (dirs=0 files=1)
+result: not all objects were unlocked (total=12 modified=11 failed=1 failed_dirs=0 failed_files=1)
 
 # status
 lock (locked=12 unlocked=0)
