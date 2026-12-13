@@ -23,6 +23,17 @@ It modifies strictly the immutable flag while leaving owners, groups, permission
 - **Unprivileged read-only inspection:** Runs `status` without root privileges and buffers output until the entire tree is inspected, preventing misleading partial verdicts.
 - **Safe path handling:** Streams paths using NUL delimiters and sentinel-safe canonicalization so hidden files, spaces, trailing newlines, and option-like names (via `--`) are handled cleanly.
 
+## Extra Value Over chattr
+
+`immut` wraps native `chattr -R` rather than replacing it. Its value lies in the safety guardrails, verification, and operational contract around the underlying command:
+
+- **Root-path guard:** Refuses `/` before running `chattr`, preventing accidental filesystem-wide locks from typos or empty variable expansion (for example, `"$DIR/"` when `DIR` is unset).
+- **Out-of-tree blast-radius protection:** Rejects symlinked path prefixes, special files, and hard-linked regular files (such as shared objects in local Git clones or hard-linked backups) so changes cannot silently affect inodes outside the target tree.
+- **Consolidated verification:** Replaces raw `chattr`/`lsattr` output with pre- and post-change inspection, object-count checks, and a single-line `lock`, `unlock`, or `partial` verdict.
+- **Automation-ready contract:** Adds idempotent no-op runs, unprivileged `status` inspection, and distinct exit codes (`0`–`3`) suited to scripts, runbooks, and shared administration.
+
+For quick manual toggles on a trusted tree you already verify yourself, running `sudo chattr -R +i/-i -- <dir>` directly is simpler and faster; `immut` invokes `lsattr -d` per object before and after changes to enforce these guarantees.
+
 ## Prerequisites
 
 - **Operating system:** GNU/Linux with standard GNU userland (for example, Debian, Ubuntu, RHEL/Rocky/Alma, or Arch; tested on Debian stable). Not portable to macOS, BSD, Alpine/BusyBox, or Windows.
