@@ -19,16 +19,17 @@ It modifies strictly the immutable flag while leaving owners, groups, permission
 
 - **Metadata-preserving immutability:** Applies `chattr +i` or `chattr -i` without altering ownership, modes, ACLs, existing read/execute access, or unrelated flags such as append-only (`a`).
 - **Fail-closed target validation:** Canonicalizes the target path, rejects symlinked paths and special files, and blocks hard-linked regular files and `/` before mutating anything.
-- **Verified depth-first traversal:** Pre-checks attribute readability across the entire tree, mutates children before parent directories (`find -P -depth`), and confirms the resulting state with `lsattr` on every object.
+- **Verified recursive changes.** Reads every object's attributes before making changes. If any object needs a change, runs `chattr -R` once, then checks the whole tree again with `lsattr`, even if `chattr` reports an error.
 - **Unprivileged read-only inspection:** Runs `status` without root privileges and buffers output until the entire tree is inspected, preventing misleading partial verdicts.
 - **Safe path handling:** Streams paths using NUL delimiters and sentinel-safe canonicalization so hidden files, spaces, trailing newlines, and option-like names (via `--`) are handled cleanly.
 
 ## Prerequisites
 
 - **Operating system:** GNU/Linux with standard GNU userland (for example, Debian, Ubuntu, RHEL/Rocky/Alma, or Arch; tested on Debian stable). Not portable to macOS, BSD, Alpine/BusyBox, or Windows.
-- **Shell and utilities:** GNU Bash 4+ at `/bin/bash`, GNU coreutils (`realpath`, `install`), GNU findutils (`find`), and e2fsprogs (`chattr`, `lsattr`).
+- All three commands require GNU Bash 4+ at `/bin/bash`, GNU `realpath`, GNU `find`, and `lsattr` from e2fsprogs. Only `lock` and `unlock` require `chattr`. The optional installation steps use GNU `install`.
+- Inspection requires GNU regex backreferences in Bash and the `lsattr -d` text format observed with e2fsprogs 1.47.2. Each record must contain 22 flag columns, one space, the exact absolute path, and a final LF. Only dashes and known flag letters are accepted. Each letter may appear at most once.
 - **Filesystem:** A local filesystem with immutable inode attribute support (for example, `ext4`, `xfs`, or `btrfs`).
-- **Privileges:** Effective UID `0` (via `sudo` or a root shell) for `lock`, `unlock`, and system-wide installation; ordinary read/search permissions suffice for `status` and user-only installation.
+- Changes require effective UID `0` and kernel permission to change `i` (`CAP_LINUX_IMMUTABLE`). The read-only `status` command requires enough access to traverse the target and read all attributes.
 
 ## Installation
 
@@ -36,17 +37,17 @@ Install `immut` from a local clone of this repository by copying `immut.sh` into
 
 ### Preflight
 
-Before installing, check for existing command collisions and confirm no OS package owns the target path:
+Review the source and check the chosen destination before a first install. Stop if the checks fail, including when a command, file, or dangling symlink already exists. For a user-only install, check `$HOME/.local/bin/immut` instead of the system path.
 
 ```bash
-command -v immut || true
-test ! -e /usr/local/bin/immut
-dpkg -S /usr/local/bin/immut 2>/dev/null || rpm -qf /usr/local/bin/immut 2>/dev/null || true
+! command -v immut &&
+  test ! -e /usr/local/bin/immut &&
+  test ! -L /usr/local/bin/immut
 ```
 
 ### System-wide (Recommended)
 
-Installs an immutable `root:root` (`0755`) copy at `/usr/local/bin/immut` for all host users. This path is inside default `sudo` `secure_path`, allowing `sudo immut` directly and preventing unprivileged modification before privilege elevation. Requires `sudo`:
+Confirm that no package owns the destination using `dpkg -S /usr/local/bin/immut` or `rpm -qf /usr/local/bin/immut` as appropriate. Stop if ownership is uncertain. Verify that the destination directory and its ancestors are under administrator control. The following commands create or set permissions on the directory and install a root-owned executable (`0755`) for all users. Installation leaves the immutable flag unset. Use the full path because `sudo` search paths vary by host.
 
 ```bash
 sudo install -d -m 0755 /usr/local/bin &&
@@ -63,7 +64,7 @@ install -d -m 0700 "$HOME/.local/bin" &&
 ```
 
 - **PATH setup:** If `$HOME/.local/bin` is not in `$PATH`, add `export PATH="$HOME/.local/bin:$PATH"` manually to your shell profile (not modified automatically).
-- **`sudo` caveat:** Standard `sudo` `secure_path` excludes `$HOME/.local/bin`. Under user-only installs, run `lock`/`unlock` with the explicit path (`sudo "$HOME/.local/bin/immut" lock /path/to/target`), noting that executing a user-writable script under `sudo` widens the local trust boundary compared to `/usr/local/bin/immut`.
+- Use the user-owned copy for inspection and help. For privileged changes, use an administrator-controlled executable and a trusted tool search path.
 
 ### Verify, Upgrade, and Uninstall
 
@@ -95,53 +96,45 @@ Confirm removal from `/tmp`: `(cd /tmp && ! command -v immut)`.
 
 ## Usage
 
-After installing `immut` on `PATH` (or substitute `./immut.sh` when running directly from a clone):
+Run `./immut.sh` from the repository or use `immut` when installed on `PATH`. Supply exactly one nonempty path for an action. Inspect the target before making changes.
 
 ```bash
-# Inspect immutability state (no root required)
-immut status /path/to/target
-
-# Apply immutable protection recursively (root required)
-sudo immut lock /path/to/target
-
-# Remove immutable protection recursively (root required)
-sudo immut unlock /path/to/target
-
-# Handle paths starting with a hyphen
-immut status -- -example-dir
-
-# Show CLI help or zero-argument banner (no root or action tools required)
+./immut.sh status /path/to/target
+./immut.sh status -- -example
 immut --help
 immut
 ```
 
-Expected output format (varies by command, target state, and object count):
+For a trusted, idle target without nested mounts, choose one of the following actions. With the system-wide installation, this sets `i` on the target and its descendants, including hidden entries.
+
+```bash
+sudo /usr/local/bin/immut lock /path/to/target
+```
+
+To clear `i` across the same scope, use `unlock`.
+
+```bash
+sudo /usr/local/bin/immut unlock /path/to/target
+```
+
+Each complete result prints one line to stdout. These three examples show separate observations of five objects, counting the target itself once.
 
 ```text
-# lock
-locked (dirs=2 files=10)
-unlocked (dirs=0 files=0)
-result: all objects locked successfully (total=12 modified=12 failed=0)
-
-# unlock
-unlocked (dirs=2 files=10)
-locked (dirs=0 files=0)
-result: all objects unlocked successfully (total=12 modified=12 failed=0)
-
-# partial failure example (exit 1)
-unlocked (dirs=2 files=9)
-locked (dirs=0 files=1)
-result: not all objects were unlocked (total=12 modified=11 failed=1 failed_dirs=0 failed_files=1)
-
-# status
-lock (locked=12 unlocked=0)
-unlock (locked=0 unlocked=12)
-partial (locked=5 unlocked=7)
+lock (locked=5 unlocked=0)
+unlock (locked=0 unlocked=5)
+partial (locked=2 unlocked=3)
 ```
+
+**Migrating from 1.0 to 2.0.** All actions now use the `status` format. Check the exit code first. Replace parsing of per-type counts, `result:`, `modified=`, and failure breakdowns with the two observed counts. Their sum gives the total inspected. Neither count measures how many objects changed. Native recursion provides no children-first ordering guarantee.
 
 Only the selected `PATH` and its descendants are affected. Ancestors and siblings remain untouched. Changing inode attributes may update inode change time (`ctime`) while preserving content and modification time (`mtime`).
 
 ## CLI Reference
+
+```text
+immut <lock|unlock|status> [--] PATH
+./immut.sh <lock|unlock|status> [--] PATH
+```
 
 ### Commands
 
@@ -153,7 +146,7 @@ Only the selected `PATH` and its descendants are affected. Ancestors and sibling
 
 ### Options and Help Routes
 
-- `-h`, `--help`, and `<command> --help` print usage to stdout and exit `0` without checking root privileges or external commands.
+- Use `-h` or `--help` alone or immediately after a command, without a path. Help goes to stdout and exits `0` without checking privileges or external commands.
 - Running `immut` with zero arguments prints the brand banner, purpose, synopsis, and help hint to stdout and exits `0`.
 - `--` terminates option parsing so any following argument is treated strictly as `PATH`.
 
@@ -161,37 +154,40 @@ Only the selected `PATH` and its descendants are affected. Ancestors and sibling
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Success, zero-argument banner, or help output |
-| `1` | Missing root privileges for `lock`/`unlock`, or failure while changing/verifying attributes |
-| `2` | Invalid CLI usage or missing required command (`find`, `lsattr`, `realpath`, or `chattr`) |
-| `3` | Invalid or missing target, symlink/special/hard-linked object rejection, or inspection failure |
+| `0` | Complete `status` (including `partial`), verified change, already matching state, banner, or help |
+| `1` | Missing root privileges, `chattr` failure, wrong final state, failed final inspection, or a changed object count |
+| `2` | Invalid arguments or missing command required for this action |
+| `3` | Invalid target, incomplete `status`, or failed preflight. No change attempted |
+
+Errors produce diagnostics on stderr. On failure, stdout stays empty unless the final scan completed with the original total. In that case, the observed state prints even if `chattr` failed and all flags match. Always treat a nonzero exit as failure.
 
 ## Security Model
 
 ### Enforced Guarantees
 
-- **Strict mutation gate:** Only effective UID `0` can invoke `chattr`; `immut` never elevates privileges or reads `SUDO_*` identity variables.
-- **Canonical path boundary:** `realpath -e` and `realpath -es` must match identically, rejecting symlink targets and symlinked path prefixes.
+- The script only invokes `chattr` when its effective UID is `0`. It never elevates privileges or reads `SUDO_*` identity variables.
+- The script checks each supplied path component for symlinks before resolving the existing target with `realpath -e`. A trailing slash or later `..` cannot hide a symlink.
 - **Object allowlist:** Only regular files and directories are accepted; symlinks, FIFOs, sockets, and device nodes are rejected. Mutations also reject regular files with link count greater than `1` (preventing side effects through hard-link aliases) and `/`.
-- **Idempotent repeated calls:** Re-running `lock` never clears protection; re-running `unlock` on an already unlocked tree succeeds cleanly.
+- If every object already matches, the initial scan suffices and the script skips `chattr`. After an attempted change, success requires a zero exit from `chattr`, the same object count, and the requested state everywhere.
 
 ### Operating Boundaries and Recovery
 
-> [!IMPORTANT]
-> Run `immut` only from an administrator-trusted session on a trusted, quiescent tree with no open writers, concurrent filesystem changes, or nested mounts.
+> **Important.** Run `immut` only from an administrator-trusted session on a trusted, idle tree with no open writers, concurrent filesystem changes, or nested mounts.
 
-- **No in-code transaction or rollback:** Separate validation and mutation walks cannot prevent concurrent path replacement by an active writer, and a mid-walk failure may leave partial changes. Inspect the error, resolve the cause, and rerun the intended command.
+- Matching totals cannot detect replacement of one object by another. Changes can be partial, with no automatic retry or rollback. Stop on failure, resolve the cause, and inspect with `status` before retrying. To restore a mixed starting state, record each object's original flag beforehand. The opposite command applies one state to the entire tree.
+- In a linked Git worktree or submodule, `.git` can be a pointer file. Selecting it covers only that file. The script never follows the Git pointer. Local clones can share hard-linked objects, which `status` accepts but both changes reject.
 - **No mount boundary:** Traversal does not restrict nested mounts inside `PATH`. Keep nested mount points out of the target tree.
 - **Ancestors and privileges:** Ancestor directories remain mutable, so renaming an ancestor can change the target's absolute path. Privileged processes holding `CAP_LINUX_IMMUTABLE` (including `root`) can remove the immutable flag, and existing open writable file descriptors may continue writing until closed as documented in [`chattr(1)`](https://man7.org/linux/man-pages/man1/chattr.1.html).
 - **Pre-existing restrictions:** Unlocking removes only the `i` flag; pre-existing permissions, ACLs, append-only flags (`a`), or read-only mounts remain in effect.
 
 ## Verification
 
-Validate syntax and static analysis locally without mutating any target:
+Check the script with Bash and ShellCheck, then render the manual with groff. Expect all three checks to exit `0` without diagnostics.
 
 ```bash
 bash -n immut.sh
 shellcheck immut.sh
+groff -ww -T utf8 -man man/immut.1
 ```
 
 ## Project Layout and References
@@ -199,6 +195,7 @@ shellcheck immut.sh
 | Path | Responsibility |
 | --- | --- |
 | `immut.sh` | Standalone Bash executable implementing `lock`, `unlock`, and `status` (installed as `immut`) |
+| [`man/immut.1`](man/immut.1) | Section 1 manual. The installation commands above copy only the executable |
 | `README.md` | Project overview, usage, CLI contract, and security boundaries |
 | `LICENSE` | Controlling MIT license text |
 | `.gitignore` | Excludes local review artifacts and temporary scratch directories |

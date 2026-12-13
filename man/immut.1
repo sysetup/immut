@@ -1,0 +1,166 @@
+.TH IMMUT 1 "2026-12-12" "immut 2.0" "User Commands"
+.SH NAME
+immut \- inspect, set, or clear the Linux immutable attribute
+.SH SYNOPSIS
+.B immut
+.I COMMAND
+.RB [ \-\- ]
+.I PATH
+.br
+.B ./immut.sh
+.I COMMAND
+.RB [ \-\- ]
+.I PATH
+.br
+.B immut
+.RI [ COMMAND ]
+.RB ( \-h " | " \-\-help )
+.br
+.B immut
+.SH DESCRIPTION
+Run
+.B immut
+when installed on the command search path, or
+.B ./immut.sh
+from the source directory.
+With no arguments, the program prints a banner, purpose, synopsis and help hint.
+Each action takes exactly one nonempty path to an existing local regular file
+or directory.
+The scope includes the target itself and all descendants, including hidden names.
+.TP
+.B status
+Read the immutable flag
+.RB ( i )
+on every object.
+This requires access to the tree and its attributes but no root privileges.
+.TP
+.B lock
+Set the immutable flag recursively
+.RB ( +i ).
+.TP
+.B unlock
+Clear the immutable flag recursively
+.RB ( \-i ).
+Existing permissions, ACLs, append-only flags and mount restrictions still apply.
+.PP
+All actions require Bash 4 or later, GNU
+.BR find ,
+GNU
+.BR realpath ,
+and
+.BR lsattr .
+Changes also require effective UID zero,
+.BR chattr ,
+and permission to change immutable flags on a supporting filesystem.
+The program never elevates privileges.
+.PP
+Inspection requires GNU regex backreferences in Bash and the
+.B lsattr \-d
+text format observed with e2fsprogs 1.47.2.
+Each record must contain 22 flag columns, one space, the exact absolute path
+and a final LF.
+Only dashes and known flag letters are accepted.
+Each letter may appear at most once.
+.PP
+Use a trusted, idle tree without concurrent changes, open writers or nested mounts.
+Traversal can cross mount points.
+Existing writable descriptors may remain usable.
+The program rejects symbolic links in any supplied path component or descendant
+and rejects special files.
+Changes also reject the filesystem root and regular files with multiple hard links,
+including shared objects in some local Git clones.
+If
+.B .git
+is a pointer file, selecting it covers only that file.
+.PP
+Before a change, the initial inspection must succeed on the entire target.
+If all flags already match, no change is attempted.
+Otherwise the program calls
+.B chattr \-R
+once with the requested flag, without guaranteeing traversal order.
+File contents, ownership, modes, ACLs, modification times and other flags
+are preserved.
+Inode change time (ctime) may advance.
+.PP
+After each attempt the program inspects the entire tree again,
+even if the native command failed.
+Success requires a successful native command, matching object totals
+and the requested flag state everywhere.
+Equal counts cannot detect replacement of one object by another.
+.PP
+A complete result prints one line on standard output.
+The first word is
+.BR lock ,
+.BR unlock ,
+or
+.BR partial
+for all, none, or some objects locked, respectively.
+Version 2.0 replaces the per-type and modification reports with observed
+locked and unlocked counts.
+Their sum includes the target once.
+Always check the exit status.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print help to standard output and exit.
+Use alone or directly after a command, without a path.
+Help and the banner require no action tools or privileges.
+.TP
+.B \-\-
+Treat the following argument as a literal path.
+Use before a name beginning with a hyphen.
+.SH EXIT STATUS
+.TP
+.B 0
+Help, banner, complete query (including a mixed tree), or verified success,
+including an already matching state.
+.TP
+.B 1
+Insufficient privilege, native failure, incorrect final state,
+incomplete final inspection or changed object count.
+.TP
+.B 2
+Invalid arguments or missing required command.
+.TP
+.B 3
+Invalid target or failed initial inspection.
+No changes were attempted.
+.PP
+Diagnostics go to standard error.
+On failure, standard output is empty unless the final scan completed
+with the original object count.
+In that case the program prints the observed state even when
+.B chattr
+failed and all flags match.
+.PP
+Failures may leave partial changes.
+Resolve the cause and inspect with
+.B status
+before retrying the intended command.
+There is no automatic rollback.
+Restoring a mixed starting state requires a record of each original flag.
+The inverse command applies a uniform state.
+.SH EXAMPLES
+Inspect an option-like name from the source directory.
+.PP
+.EX
+\&./immut.sh status \-\- \-example
+.EE
+.PP
+A successful query of five objects may print the following line.
+.PP
+.EX
+partial (locked=2 unlocked=3)
+.EE
+.PP
+Display help for a change without acting on any file.
+.PP
+.EX
+immut lock \-\-help
+.EE
+.SH SEE ALSO
+.BR chattr (1),
+.BR find (1),
+.BR lsattr (1),
+.BR realpath (1),
+.BR gitrepository-layout (5)
