@@ -33,34 +33,40 @@ It modifies strictly the immutable flag while leaving owners, groups, permission
 
 ## Installation
 
-Install `immut` from a local clone of this repository by copying `immut.sh` into a standard `PATH` directory. The script never self-installs or edits shell startup files.
+Install `immut` from a local clone of this repository by copying `immut.sh` and `man/immut.1` into standard `PATH` and manual directories. The script never self-installs or edits shell startup files.
 
 ### Preflight
 
-Review the source and check the chosen destination before a first install. Stop if the checks fail, including when a command, file, or dangling symlink already exists. For a user-only install, check `$HOME/.local/bin/immut` instead of the system path.
+Review the source and check the chosen destinations before a first install. Stop if the checks fail, including when a command, file, or dangling symlink already exists. For a user-only install, check `$HOME/.local/bin/immut` and `$HOME/.local/share/man/man1/immut.1` instead of the system paths.
 
 ```bash
 ! command -v immut &&
   test ! -e /usr/local/bin/immut &&
-  test ! -L /usr/local/bin/immut
+  test ! -L /usr/local/bin/immut &&
+  test ! -e /usr/local/share/man/man1/immut.1 &&
+  test ! -L /usr/local/share/man/man1/immut.1
 ```
 
 ### System-wide (Recommended)
 
-Confirm that no package owns the destination using `dpkg -S /usr/local/bin/immut` or `rpm -qf /usr/local/bin/immut` as appropriate. Stop if ownership is uncertain. Verify that the destination directory and its ancestors are under administrator control. The following commands create or set permissions on the directory and install a root-owned executable (`0755`) for all users. Installation leaves the immutable flag unset. Use the full path because `sudo` search paths vary by host.
+Confirm that no package owns the destinations using `dpkg -S /usr/local/bin/immut /usr/local/share/man/man1/immut.1` or `rpm -qf /usr/local/bin/immut /usr/local/share/man/man1/immut.1` as appropriate. Stop if ownership is uncertain. Verify that the destination directories and their ancestors are under administrator control. The following commands create or set permissions on the target directories and install a root-owned executable (`0755`) and section-1 manual (`0644`) for all users. Installation leaves the immutable flag unset. Use the full path because `sudo` search paths vary by host.
 
 ```bash
 sudo install -d -m 0755 /usr/local/bin &&
-  sudo install -m 0755 ./immut.sh /usr/local/bin/immut
+  sudo install -m 0755 ./immut.sh /usr/local/bin/immut &&
+  sudo install -d -m 0755 /usr/local/share/man/man1 &&
+  sudo install -m 0644 ./man/immut.1 /usr/local/share/man/man1/immut.1
 ```
 
 ### User-only (Alternative)
 
-Installs a private `$USER` (`0700`) copy at `$HOME/.local/bin/immut` without `sudo`:
+Installs a private `$USER` executable (`0700`) at `$HOME/.local/bin/immut` and manual (`0600`) at `$HOME/.local/share/man/man1/immut.1` without `sudo`:
 
 ```bash
 install -d -m 0700 "$HOME/.local/bin" &&
-  install -m 0700 ./immut.sh "$HOME/.local/bin/immut"
+  install -m 0700 ./immut.sh "$HOME/.local/bin/immut" &&
+  install -d -m 0700 "$HOME/.local/share/man/man1" &&
+  install -m 0600 ./man/immut.1 "$HOME/.local/share/man/man1/immut.1"
 ```
 
 - **PATH setup:** If `$HOME/.local/bin` is not in `$PATH`, add `export PATH="$HOME/.local/bin:$PATH"` manually to your shell profile (not modified automatically).
@@ -74,25 +80,25 @@ Verify from a neutral directory outside the repository (`/tmp`):
 (
   cd /tmp &&
     command -v immut &&
-    stat -c '%a %u:%g %n' "$(command -v immut)" &&
+    stat -c '%a %u:%g %n' "$(command -v immut)" "$(realpath -- "$(man -w immut)")" &&
     immut --help >/dev/null &&
     printf 'OK\n'
 )
 ```
 
-Expected mode and owner: `755 0:0 /usr/local/bin/immut` (system-wide) or `700 <uid>:<gid> $HOME/.local/bin/immut` (user-only).
+Expected modes and owner: `755 0:0 /usr/local/bin/immut` and `644 0:0 /usr/local/share/man/man1/immut.1` (system-wide), or `700 <uid>:<gid> $HOME/.local/bin/immut` and `600 <uid>:<gid> $HOME/.local/share/man/man1/immut.1` (user-only).
 
-To upgrade after updating the repository, re-run the matching `install` command above. To uninstall strictly the installed executable (never removing parent `bin` directories):
+To upgrade after updating the repository, re-run the matching `install` block above. To uninstall strictly the installed executable and manual (never removing shared parent directories):
 
 ```bash
 # System-wide uninstall (requires sudo)
-sudo rm -f -- /usr/local/bin/immut
+sudo rm -f -- /usr/local/bin/immut /usr/local/share/man/man1/immut.1
 
 # User-only uninstall
-rm -f -- "$HOME/.local/bin/immut"
+rm -f -- "$HOME/.local/bin/immut" "$HOME/.local/share/man/man1/immut.1"
 ```
 
-Confirm removal from `/tmp`: `(cd /tmp && ! command -v immut)`.
+Confirm removal from `/tmp`: `(cd /tmp && ! command -v immut && ! man -w immut >/dev/null 2>&1)`.
 
 ## Usage
 
@@ -195,7 +201,7 @@ groff -ww -T utf8 -man man/immut.1
 | Path | Responsibility |
 | --- | --- |
 | `immut.sh` | Standalone Bash executable implementing `lock`, `unlock`, and `status` (installed as `immut`) |
-| [`man/immut.1`](man/immut.1) | Section 1 manual. The installation commands above copy only the executable |
+| [`man/immut.1`](man/immut.1) | Section 1 manual installed alongside the executable |
 | `README.md` | Project overview, usage, CLI contract, and security boundaries |
 | `LICENSE` | Controlling MIT license text |
 | `.gitignore` | Excludes local review artifacts and temporary scratch directories |
